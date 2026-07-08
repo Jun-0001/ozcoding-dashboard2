@@ -1,0 +1,604 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>HCP 페이먼트-처방 상관관계 대시보드</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.0/chart.umd.min.js"></script>
+<style>
+  :root{
+    --bg:#0f172a; --panel:#ffffff; --page:#f4f6fb; --border:#e2e8f0;
+    --text:#1e293b; --muted:#64748b; --accent:#2563eb; --accent-light:#dbeafe;
+    --good:#16a34a; --bad:#dc2626;
+  }
+  *{box-sizing:border-box;}
+  body{margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;background:var(--page);color:var(--text);}
+  header{background:var(--bg);color:#fff;padding:20px 28px;}
+  header h1{margin:0;font-size:20px;}
+  header p{margin:4px 0 0;color:#cbd5e1;font-size:13px;}
+  main{max-width:1280px;margin:0 auto;padding:24px 20px 60px;}
+  #status{padding:40px;text-align:center;color:var(--muted);font-size:14px;}
+  .hidden{display:none !important;}
+  .kpi-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px;margin-bottom:22px;}
+  .kpi{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:16px 18px;}
+  .kpi .label{font-size:12px;color:var(--muted);margin-bottom:6px;}
+  .kpi .value{font-size:22px;font-weight:700;}
+  .kpi .sub{font-size:11px;color:var(--muted);margin-top:4px;}
+  .panel{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:18px 20px;margin-bottom:20px;}
+  .panel h2{font-size:15px;margin:0 0 4px;}
+  .panel .desc{font-size:12px;color:var(--muted);margin:0 0 14px;}
+  .filters{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:16px;}
+  .filters input,.filters select{padding:8px 10px;border:1px solid var(--border);border-radius:6px;font-size:13px;background:#fff;}
+  .filters input[type=text]{flex:1;min-width:200px;}
+  .filters button{padding:8px 14px;border:1px solid var(--border);border-radius:6px;background:#fff;cursor:pointer;font-size:13px;}
+  .filters button:hover{background:var(--accent-light);}
+  .grid-2{display:grid;grid-template-columns:1.1fr 1fr;gap:20px;}
+  @media(max-width:900px){.grid-2{grid-template-columns:1fr;}}
+  canvas{max-width:100%;}
+  table{width:100%;border-collapse:collapse;font-size:13px;}
+  th,td{padding:8px 10px;text-align:left;border-bottom:1px solid var(--border);white-space:nowrap;}
+  th{cursor:pointer;color:var(--muted);font-weight:600;user-select:none;position:sticky;top:0;background:var(--panel);}
+  th:hover{color:var(--accent);}
+  tbody tr{cursor:pointer;}
+  tbody tr:hover{background:var(--accent-light);}
+  .table-wrap{max-height:480px;overflow:auto;border:1px solid var(--border);border-radius:8px;}
+  .pager{display:flex;justify-content:space-between;align-items:center;margin-top:10px;font-size:12px;color:var(--muted);}
+  .pager button{padding:5px 10px;border:1px solid var(--border);border-radius:6px;background:#fff;cursor:pointer;}
+  .pager button:disabled{opacity:.4;cursor:not-allowed;}
+  .tabs{display:flex;gap:6px;margin-bottom:14px;}
+  .tabs button{padding:7px 14px;border:1px solid var(--border);border-radius:20px;background:#fff;font-size:12px;cursor:pointer;}
+  .tabs button.active{background:var(--accent);color:#fff;border-color:var(--accent);}
+  .modal-backdrop{position:fixed;inset:0;background:rgba(15,23,42,.5);display:flex;align-items:center;justify-content:center;z-index:50;padding:20px;}
+  .modal{background:#fff;border-radius:12px;max-width:720px;width:100%;max-height:85vh;overflow:auto;padding:24px 26px;}
+  .modal h3{margin-top:0;}
+  .modal .close{float:right;background:none;border:none;font-size:18px;cursor:pointer;color:var(--muted);}
+  .badge{display:inline-block;padding:2px 8px;border-radius:12px;font-size:11px;background:var(--accent-light);color:var(--accent);margin-right:6px;}
+  .subtable{margin-top:14px;}
+  .subtable h4{font-size:13px;margin:16px 0 6px;color:var(--muted);}
+  .note{font-size:11px;color:var(--muted);line-height:1.6;margin-top:10px;}
+  .pos{color:var(--good);} .neg{color:var(--bad);}
+  footer{max-width:1280px;margin:0 auto;padding:0 20px 40px;color:var(--muted);font-size:11px;line-height:1.7;}
+</style>
+</head>
+<body>
+
+<header>
+  <h1>HCP 페이먼트-처방 상관관계 대시보드</h1>
+  <p>Open Payments × Medicare Part D Prescriber 데이터 기반 | 영업 관리자/리더십용 참고 자료</p>
+</header>
+
+<main>
+  <div id="status">데이터를 불러오는 중입니다&hellip; (open_payments.csv / part_d_prescriber.csv)</div>
+
+  <div id="app" class="hidden">
+    <div class="kpi-grid">
+      <div class="kpi"><div class="label">페이먼트 수령 HCP 수</div><div class="value" id="kpiPaymentHcp">-</div></div>
+      <div class="kpi"><div class="label">Part D 처방 HCP 수</div><div class="value" id="kpiRxHcp">-</div></div>
+      <div class="kpi"><div class="label">두 데이터 모두 존재 (매칭)</div><div class="value" id="kpiMatched">-</div></div>
+      <div class="kpi"><div class="label">총 페이먼트 금액</div><div class="value" id="kpiTotalPayment">-</div></div>
+      <div class="kpi"><div class="label">총 처방 약제비 (Part D)</div><div class="value" id="kpiTotalRx">-</div></div>
+      <div class="kpi"><div class="label">상관계수 (매칭 HCP 기준)</div><div class="value" id="kpiCorr">-</div><div class="sub">페이먼트 총액 vs 총 약제비, Pearson r</div></div>
+    </div>
+
+    <div class="panel">
+      <h2>HCP 검색 / 필터</h2>
+      <p class="desc">NPI, 이름, 주(state), 전문과, 제품명으로 필터링합니다. 아래 순위표와 차트에 즉시 반영됩니다.</p>
+      <div class="filters">
+        <input type="text" id="fSearch" placeholder="NPI 또는 이름 검색...">
+        <select id="fState"><option value="">전체 주(State)</option></select>
+        <select id="fSpecialty"><option value="">전체 전문과</option></select>
+        <select id="fProduct"><option value="">전체 제품</option></select>
+        <select id="fMatch">
+          <option value="">전체 HCP</option>
+          <option value="both">페이먼트+처방 모두 있음</option>
+          <option value="paymentOnly">페이먼트만 있음</option>
+          <option value="rxOnly">처방만 있음</option>
+        </select>
+        <button id="fReset">필터 초기화</button>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="panel">
+        <h2>페이먼트 vs 처방 상관관계</h2>
+        <p class="desc">x축: HCP별 총 페이먼트 금액(USD) · y축: 총 처방 약제비(USD). 점 하나 = HCP 1명 (필터 반영, 두 데이터가 모두 있는 HCP만 표시)</p>
+        <canvas id="scatterChart" height="260"></canvas>
+      </div>
+      <div class="panel">
+        <h2>분해(Breakdown) 보기</h2>
+        <p class="desc">필터가 반영된 상위 항목 기준 집계입니다.</p>
+        <div class="tabs">
+          <button class="active" data-tab="state">주(State)별</button>
+          <button data-tab="specialty">전문과별</button>
+          <button data-tab="product">제품별</button>
+        </div>
+        <canvas id="breakdownChart" height="260"></canvas>
+        <p class="note" id="breakdownNote"></p>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>HCP 랭킹 / 상세</h2>
+      <p class="desc">행을 클릭하면 해당 HCP의 페이먼트·처방 상세 내역을 볼 수 있습니다. 헤더를 클릭하면 정렬됩니다.</p>
+      <div class="table-wrap">
+        <table id="rankTable">
+          <thead>
+            <tr>
+              <th data-key="name">이름</th>
+              <th data-key="npi">NPI</th>
+              <th data-key="state">주</th>
+              <th data-key="specialty">전문과/유형</th>
+              <th data-key="paymentTotal">총 페이먼트($)</th>
+              <th data-key="paymentCount">페이먼트 횟수</th>
+              <th data-key="rxTotalClms">총 처방건수</th>
+              <th data-key="rxTotalCst">총 약제비($)</th>
+              <th data-key="ratio">약제비/페이먼트 배율</th>
+            </tr>
+          </thead>
+          <tbody id="rankBody"></tbody>
+        </table>
+      </div>
+      <div class="pager">
+        <span id="pagerInfo"></span>
+        <div>
+          <button id="pagerPrev">이전</button>
+          <button id="pagerNext">다음</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</main>
+
+<div id="modalRoot"></div>
+
+<footer>
+  <strong>데이터 유의사항</strong> ·
+  Medicare Part D는 전체 처방이 아닌 Part D 청구분만 포함합니다.
+  수혜자 수 11명 미만 등 소규모 항목은 개인정보 보호를 위해 원자료에서 억제(suppressed) 처리되어 처방 실적이 과소 집계될 수 있습니다.
+  제품별 페이먼트 금액은 한 건의 지급에 여러 제품이 함께 기재된 경우 금액을 제품 수만큼 균등 배분하여 추정한 값입니다.
+  본 대시보드는 상관관계를 보여줄 뿐이며 인과관계를 의미하지 않습니다.
+</footer>
+
+<script>
+const state = {
+  npiMap: new Map(),
+  filtered: [],
+  page: 1,
+  pageSize: 25,
+  sortKey: 'paymentTotal',
+  sortDir: 'desc',
+  breakdownTab: 'state',
+  scatterChart: null,
+  breakdownChart: null,
+};
+
+function fmtMoney(n){
+  if(n === null || n === undefined || isNaN(n)) return '-';
+  return '$' + Math.round(n).toLocaleString('en-US');
+}
+function fmtNum(n){
+  if(n === null || n === undefined || isNaN(n)) return '-';
+  return Math.round(n).toLocaleString('en-US');
+}
+
+function getOrCreate(npi){
+  if(!state.npiMap.has(npi)){
+    state.npiMap.set(npi, {
+      npi, name:'', city:'', state:'', specialty:'',
+      paymentTotal:0, paymentCount:0, paymentRecords:[], byProductPayment:new Map(),
+      rxTotalClms:0, rxTotalCst:0, rxTotalBenes:0, rxRecords:[], byBrandRx:new Map(),
+      hasPayment:false, hasRx:false
+    });
+  }
+  return state.npiMap.get(npi);
+}
+
+function loadCsv(path){
+  return new Promise((resolve, reject)=>{
+    Papa.parse(path, {
+      download:true, header:true, skipEmptyLines:true,
+      complete: (res)=>resolve(res.data),
+      error: (err)=>reject(err)
+    });
+  });
+}
+
+async function init(){
+  let payments, rx;
+  const isFileProtocol = location.protocol === 'file:';
+  try{
+    [payments, rx] = await Promise.all([
+      loadCsv('./open_payments.csv'),
+      loadCsv('./part_d_prescriber.csv')
+    ]);
+  }catch(e){
+    console.error('CSV 로드 실패:', e);
+    let reason = (e && (e.message || e.type || String(e))) || '알 수 없는 오류';
+    let hint = '';
+    if(isFileProtocol){
+      hint = 'file:// 로 직접 열면 브라우저가 로컬 파일 fetch를 차단합니다. ' +
+             '터미널에서 이 폴더로 이동 후 <code>python3 -m http.server 8000</code> 실행 → ' +
+             '<code>http://localhost:8000</code> 로 접속해서 확인해주세요.';
+    } else {
+      hint = '이 폴더(서버 루트)에 <code>open_payments.csv</code>, <code>part_d_prescriber.csv</code> 파일이 ' +
+             '정확한 이름으로 있는지, 브라우저 개발자도구(F12) Console/Network 탭에 표시되는 오류를 확인해주세요.';
+    }
+    document.getElementById('status').innerHTML =
+      `데이터 파일을 불러오지 못했습니다.<br><small style="color:#dc2626;">오류 내용: ${reason}</small><br><br>${hint}`;
+    return;
+  }
+  if(!Array.isArray(payments) || !payments.length || !Array.isArray(rx) || !rx.length){
+    document.getElementById('status').innerHTML =
+      `CSV 파일은 불러왔지만 데이터가 비어 있습니다. (payments: ${payments ? payments.length : 0}행, rx: ${rx ? rx.length : 0}행)<br>` +
+      `파일 내용/헤더가 올바른지 확인해주세요.`;
+    return;
+  }
+
+  payments.forEach(r=>{
+    const npi = String(r.covered_recipient_npi || '').trim();
+    if(!npi) return;
+    const e = getOrCreate(npi);
+    e.hasPayment = true;
+    if(!e.name) e.name = `${r.recipient_first_name||''} ${r.recipient_last_name||''}`.trim();
+    if(!e.city) e.city = r.recipient_city || '';
+    if(!e.state) e.state = r.recipient_state || '';
+    if(!e.specialty) e.specialty = (r.recipient_specialty||'').split('|').pop() || r.recipient_primary_type || '';
+    const amt = parseFloat(r.payment_amount_usd) || 0;
+    const cnt = parseInt(r.payment_count) || 1;
+    e.paymentTotal += amt;
+    e.paymentCount += cnt;
+    e.paymentRecords.push({
+      date: r.date_of_payment, amount: amt, nature: r.payment_nature,
+      manufacturer: r.payment_manufacturer,
+      products: [r.product_1,r.product_2,r.product_3,r.product_4,r.product_5].filter(Boolean)
+    });
+    const products = [r.product_1,r.product_2,r.product_3,r.product_4,r.product_5]
+      .filter(Boolean).map(p=>p.trim().toUpperCase());
+    if(products.length){
+      const share = amt / products.length;
+      products.forEach(p=>{
+        const cur = e.byProductPayment.get(p) || {amount:0,count:0};
+        cur.amount += share; cur.count += 1;
+        e.byProductPayment.set(p, cur);
+      });
+    }
+  });
+
+  rx.forEach(r=>{
+    const npi = String(r.Prscrbr_NPI || '').trim();
+    if(!npi) return;
+    const e = getOrCreate(npi);
+    e.hasRx = true;
+    if(!e.name) e.name = `${r.Prscrbr_First_Name||''} ${r.Prscrbr_Last_Org_Name||''}`.trim();
+    if(!e.city) e.city = r.Prscrbr_City || '';
+    if(!e.state) e.state = r.Prscrbr_State_Abrvtn || '';
+    if(!e.specialty) e.specialty = r.Prscrbr_Type || '';
+    const clms = parseFloat(r.Tot_Clms) || 0;
+    const cst = parseFloat(r.Tot_Drug_Cst) || 0;
+    const benes = parseFloat(r.Tot_Benes) || 0;
+    e.rxTotalClms += clms;
+    e.rxTotalCst += cst;
+    e.rxTotalBenes += benes;
+    e.rxRecords.push({brand: r.Brnd_Name, generic: r.Gnrc_Name, clms, cst, benes});
+    const brand = (r.Brnd_Name||'').trim().toUpperCase();
+    if(brand){
+      const cur = e.byBrandRx.get(brand) || {clms:0,cst:0};
+      cur.clms += clms; cur.cst += cst;
+      e.byBrandRx.set(brand, cur);
+    }
+  });
+
+  populateFilterOptions();
+  bindEvents();
+  applyFilters();
+
+  document.getElementById('status').classList.add('hidden');
+  document.getElementById('app').classList.remove('hidden');
+}
+
+function allRecords(){
+  return Array.from(state.npiMap.values());
+}
+
+function populateFilterOptions(){
+  const states = new Set(), specialties = new Set(), products = new Set();
+  allRecords().forEach(e=>{
+    if(e.state) states.add(e.state);
+    if(e.specialty) specialties.add(e.specialty);
+    e.byProductPayment.forEach((v,k)=>products.add(k));
+    e.byBrandRx.forEach((v,k)=>products.add(k));
+  });
+  fillSelect('fState', Array.from(states).sort());
+  fillSelect('fSpecialty', Array.from(specialties).sort());
+  fillSelect('fProduct', Array.from(products).sort());
+}
+function fillSelect(id, values){
+  const sel = document.getElementById(id);
+  values.forEach(v=>{
+    const opt = document.createElement('option');
+    opt.value = v; opt.textContent = v;
+    sel.appendChild(opt);
+  });
+}
+
+function bindEvents(){
+  document.getElementById('fSearch').addEventListener('input', ()=>{state.page=1; applyFilters();});
+  document.getElementById('fState').addEventListener('change', ()=>{state.page=1; applyFilters();});
+  document.getElementById('fSpecialty').addEventListener('change', ()=>{state.page=1; applyFilters();});
+  document.getElementById('fProduct').addEventListener('change', ()=>{state.page=1; applyFilters();});
+  document.getElementById('fMatch').addEventListener('change', ()=>{state.page=1; applyFilters();});
+  document.getElementById('fReset').addEventListener('click', ()=>{
+    document.getElementById('fSearch').value='';
+    document.getElementById('fState').value='';
+    document.getElementById('fSpecialty').value='';
+    document.getElementById('fProduct').value='';
+    document.getElementById('fMatch').value='';
+    state.page=1; applyFilters();
+  });
+  document.querySelectorAll('#rankTable th').forEach(th=>{
+    th.addEventListener('click', ()=>{
+      const key = th.dataset.key;
+      if(state.sortKey === key){ state.sortDir = state.sortDir==='asc'?'desc':'asc'; }
+      else { state.sortKey = key; state.sortDir = 'desc'; }
+      renderTable();
+    });
+  });
+  document.getElementById('pagerPrev').addEventListener('click', ()=>{ if(state.page>1){state.page--; renderTable();} });
+  document.getElementById('pagerNext').addEventListener('click', ()=>{
+    const maxPage = Math.max(1, Math.ceil(state.filtered.length/state.pageSize));
+    if(state.page<maxPage){state.page++; renderTable();}
+  });
+  document.querySelectorAll('.tabs button').forEach(btn=>{
+    btn.addEventListener('click', ()=>{
+      document.querySelectorAll('.tabs button').forEach(b=>b.classList.remove('active'));
+      btn.classList.add('active');
+      state.breakdownTab = btn.dataset.tab;
+      renderBreakdown();
+    });
+  });
+}
+
+function applyFilters(){
+  const q = document.getElementById('fSearch').value.trim().toUpperCase();
+  const fState = document.getElementById('fState').value;
+  const fSpecialty = document.getElementById('fSpecialty').value;
+  const fProduct = document.getElementById('fProduct').value;
+  const fMatch = document.getElementById('fMatch').value;
+
+  state.filtered = allRecords().filter(e=>{
+    if(q && !(e.npi.includes(q) || e.name.toUpperCase().includes(q))) return false;
+    if(fState && e.state !== fState) return false;
+    if(fSpecialty && e.specialty !== fSpecialty) return false;
+    if(fProduct && !e.byProductPayment.has(fProduct) && !e.byBrandRx.has(fProduct)) return false;
+    if(fMatch === 'both' && !(e.hasPayment && e.hasRx)) return false;
+    if(fMatch === 'paymentOnly' && !(e.hasPayment && !e.hasRx)) return false;
+    if(fMatch === 'rxOnly' && !(e.hasRx && !e.hasPayment)) return false;
+    return true;
+  });
+
+  renderKpis();
+  renderScatter();
+  renderBreakdown();
+  renderTable();
+}
+
+function renderKpis(){
+  const list = state.filtered;
+  const paymentHcp = list.filter(e=>e.hasPayment).length;
+  const rxHcp = list.filter(e=>e.hasRx).length;
+  const matched = list.filter(e=>e.hasPayment && e.hasRx);
+  const totalPayment = list.reduce((s,e)=>s+e.paymentTotal,0);
+  const totalRx = list.reduce((s,e)=>s+e.rxTotalCst,0);
+
+  document.getElementById('kpiPaymentHcp').textContent = fmtNum(paymentHcp);
+  document.getElementById('kpiRxHcp').textContent = fmtNum(rxHcp);
+  document.getElementById('kpiMatched').textContent = fmtNum(matched.length);
+  document.getElementById('kpiTotalPayment').textContent = fmtMoney(totalPayment);
+  document.getElementById('kpiTotalRx').textContent = fmtMoney(totalRx);
+
+  const xs = matched.map(e=>e.paymentTotal), ys = matched.map(e=>e.rxTotalCst);
+  const r = pearson(xs, ys);
+  document.getElementById('kpiCorr').textContent = r===null ? '-' : r.toFixed(3);
+}
+
+function pearson(xs, ys){
+  const n = xs.length;
+  if(n < 2) return null;
+  const mx = xs.reduce((a,b)=>a+b,0)/n, my = ys.reduce((a,b)=>a+b,0)/n;
+  let num=0, dx2=0, dy2=0;
+  for(let i=0;i<n;i++){
+    const dx = xs[i]-mx, dy = ys[i]-my;
+    num += dx*dy; dx2 += dx*dx; dy2 += dy*dy;
+  }
+  const den = Math.sqrt(dx2*dy2);
+  return den===0 ? null : num/den;
+}
+
+function renderScatter(){
+  const matched = state.filtered.filter(e=>e.hasPayment && e.hasRx);
+  const points = matched.map(e=>({x:e.paymentTotal, y:e.rxTotalCst, npi:e.npi, name:e.name}));
+  const ctx = document.getElementById('scatterChart');
+  if(state.scatterChart) state.scatterChart.destroy();
+  state.scatterChart = new Chart(ctx, {
+    type: 'scatter',
+    data: { datasets: [{ label: 'HCP', data: points, backgroundColor:'rgba(37,99,235,0.55)' }] },
+    options: {
+      responsive:true,
+      plugins:{
+        legend:{display:false},
+        tooltip:{ callbacks:{ label: (ctx)=>{
+          const p = ctx.raw;
+          return `${p.name||p.npi} · 페이먼트 ${fmtMoney(p.x)} / 약제비 ${fmtMoney(p.y)}`;
+        }}}
+      },
+      scales:{
+        x:{ title:{display:true, text:'총 페이먼트 금액 (USD)'} },
+        y:{ title:{display:true, text:'총 처방 약제비 (USD)'} }
+      }
+    }
+  });
+}
+
+function topEntries(map, n){
+  return Array.from(map.entries()).sort((a,b)=>b[1]-a[1]).slice(0,n);
+}
+
+function renderBreakdown(){
+  const list = state.filtered;
+  let labels = [], paymentVals = [], rxVals = [], note = '';
+
+  if(state.breakdownTab === 'state'){
+    const pMap = new Map(), rMap = new Map();
+    list.forEach(e=>{
+      const k = e.state || '(미상)';
+      if(e.hasPayment) pMap.set(k, (pMap.get(k)||0)+e.paymentTotal);
+      if(e.hasRx) rMap.set(k, (rMap.get(k)||0)+e.rxTotalCst);
+    });
+    const keys = topEntries(pMap, 10).map(x=>x[0]);
+    labels = keys;
+    paymentVals = keys.map(k=>pMap.get(k)||0);
+    rxVals = keys.map(k=>rMap.get(k)||0);
+    note = '페이먼트 총액 상위 10개 주(State) 기준';
+  } else if(state.breakdownTab === 'specialty'){
+    const pMap = new Map(), rMap = new Map();
+    list.forEach(e=>{
+      const k = e.specialty || '(미상)';
+      if(e.hasPayment) pMap.set(k, (pMap.get(k)||0)+e.paymentTotal);
+      if(e.hasRx) rMap.set(k, (rMap.get(k)||0)+e.rxTotalCst);
+    });
+    const keys = topEntries(pMap, 10).map(x=>x[0]);
+    labels = keys;
+    paymentVals = keys.map(k=>pMap.get(k)||0);
+    rxVals = keys.map(k=>rMap.get(k)||0);
+    note = '페이먼트 총액 상위 10개 전문과 기준';
+  } else {
+    const pMap = new Map(), rMap = new Map();
+    list.forEach(e=>{
+      e.byProductPayment.forEach((v,k)=>pMap.set(k, (pMap.get(k)||0)+v.amount));
+      e.byBrandRx.forEach((v,k)=>rMap.set(k, (rMap.get(k)||0)+v.cst));
+    });
+    const keys = topEntries(pMap, 10).map(x=>x[0]);
+    labels = keys;
+    paymentVals = keys.map(k=>pMap.get(k)||0);
+    rxVals = keys.map(k=>rMap.get(k)||0);
+    note = '페이먼트 총액 상위 10개 제품 기준 (다중 제품 기재분은 균등 배분 추정치)';
+  }
+
+  document.getElementById('breakdownNote').textContent = note;
+  const ctx = document.getElementById('breakdownChart');
+  if(state.breakdownChart) state.breakdownChart.destroy();
+  state.breakdownChart = new Chart(ctx, {
+    type: 'bar',
+    data: {
+      labels,
+      datasets: [
+        { label:'총 페이먼트($)', data: paymentVals, backgroundColor:'rgba(37,99,235,0.7)' },
+        { label:'총 약제비($)', data: rxVals, backgroundColor:'rgba(22,163,74,0.6)' }
+      ]
+    },
+    options: {
+      responsive:true,
+      scales:{ x:{ ticks:{ autoSkip:false, maxRotation:40, minRotation:20 } } }
+    }
+  });
+}
+
+function sortedFiltered(){
+  const key = state.sortKey, dir = state.sortDir;
+  const list = [...state.filtered];
+  list.forEach(e=>{ e.ratio = e.paymentTotal>0 ? e.rxTotalCst/e.paymentTotal : null; });
+  list.sort((a,b)=>{
+    let av = a[key], bv = b[key];
+    if(av === null || av === undefined) av = -Infinity;
+    if(bv === null || bv === undefined) bv = -Infinity;
+    if(typeof av === 'string') return dir==='asc' ? av.localeCompare(bv) : bv.localeCompare(av);
+    return dir==='asc' ? av-bv : bv-av;
+  });
+  return list;
+}
+
+function renderTable(){
+  const list = sortedFiltered();
+  const maxPage = Math.max(1, Math.ceil(list.length/state.pageSize));
+  if(state.page > maxPage) state.page = maxPage;
+  const start = (state.page-1)*state.pageSize;
+  const pageItems = list.slice(start, start+state.pageSize);
+
+  const tbody = document.getElementById('rankBody');
+  tbody.innerHTML = pageItems.map(e=>`
+    <tr data-npi="${e.npi}">
+      <td>${e.name || '(이름 없음)'}</td>
+      <td>${e.npi}</td>
+      <td>${e.state||'-'}</td>
+      <td>${e.specialty||'-'}</td>
+      <td>${e.hasPayment ? fmtMoney(e.paymentTotal) : '-'}</td>
+      <td>${e.hasPayment ? fmtNum(e.paymentCount) : '-'}</td>
+      <td>${e.hasRx ? fmtNum(e.rxTotalClms) : '-'}</td>
+      <td>${e.hasRx ? fmtMoney(e.rxTotalCst) : '-'}</td>
+      <td>${e.ratio!==null ? e.ratio.toFixed(1)+'x' : '-'}</td>
+    </tr>
+  `).join('');
+
+  tbody.querySelectorAll('tr').forEach(tr=>{
+    tr.addEventListener('click', ()=>openDetail(tr.dataset.npi));
+  });
+
+  document.getElementById('pagerInfo').textContent =
+    `${list.length.toLocaleString()}명 중 ${list.length?start+1:0}-${Math.min(start+state.pageSize,list.length)}명 표시 (${state.page}/${maxPage} 페이지)`;
+  document.getElementById('pagerPrev').disabled = state.page<=1;
+  document.getElementById('pagerNext').disabled = state.page>=maxPage;
+}
+
+function openDetail(npi){
+  const e = state.npiMap.get(npi);
+  if(!e) return;
+  const root = document.getElementById('modalRoot');
+  const paymentRows = e.paymentRecords.slice(0,50).map(p=>`
+    <tr><td>${p.date||'-'}</td><td>${fmtMoney(p.amount)}</td><td>${p.nature||'-'}</td><td>${p.manufacturer||'-'}</td><td>${p.products.join(', ')||'-'}</td></tr>
+  `).join('') || '<tr><td colspan="5">페이먼트 기록 없음</td></tr>';
+  const rxRows = e.rxRecords.slice(0,50).map(r=>`
+    <tr><td>${r.brand||'-'}</td><td>${r.generic||'-'}</td><td>${fmtNum(r.clms)}</td><td>${fmtMoney(r.cst)}</td><td>${r.benes?fmtNum(r.benes):'-'}</td></tr>
+  `).join('') || '<tr><td colspan="5">처방 기록 없음</td></tr>';
+
+  root.innerHTML = `
+    <div class="modal-backdrop" id="modalBackdrop">
+      <div class="modal">
+        <button class="close" id="modalClose">&times;</button>
+        <h3>${e.name || '(이름 없음)'} <span class="badge">NPI ${e.npi}</span></h3>
+        <p style="color:var(--muted);font-size:13px;">${e.city||''} ${e.state||''} · ${e.specialty||'-'}</p>
+        <div class="kpi-grid" style="grid-template-columns:repeat(3,1fr);">
+          <div class="kpi"><div class="label">총 페이먼트</div><div class="value">${e.hasPayment?fmtMoney(e.paymentTotal):'-'}</div></div>
+          <div class="kpi"><div class="label">총 처방건수</div><div class="value">${e.hasRx?fmtNum(e.rxTotalClms):'-'}</div></div>
+          <div class="kpi"><div class="label">총 약제비</div><div class="value">${e.hasRx?fmtMoney(e.rxTotalCst):'-'}</div></div>
+        </div>
+        <div class="subtable">
+          <h4>페이먼트 내역 (최대 50건 표시)</h4>
+          <div class="table-wrap" style="max-height:200px;">
+            <table><thead><tr><th>일자</th><th>금액</th><th>성격</th><th>제조사</th><th>관련 제품</th></tr></thead>
+            <tbody>${paymentRows}</tbody></table>
+          </div>
+        </div>
+        <div class="subtable">
+          <h4>처방 내역 (최대 50건 표시)</h4>
+          <div class="table-wrap" style="max-height:200px;">
+            <table><thead><tr><th>브랜드</th><th>성분명</th><th>청구건수</th><th>약제비</th><th>수혜자 수</th></tr></thead>
+            <tbody>${rxRows}</tbody></table>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+  document.getElementById('modalClose').addEventListener('click', closeDetail);
+  document.getElementById('modalBackdrop').addEventListener('click', (ev)=>{
+    if(ev.target.id === 'modalBackdrop') closeDetail();
+  });
+}
+function closeDetail(){
+  document.getElementById('modalRoot').innerHTML = '';
+}
+
+init();
+</script>
+</body>
+</html>
