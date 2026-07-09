@@ -1,2 +1,5 @@
 .claude/settings.local.json
 .DS_Store
+scripts/node_modules/
+scripts/package-lock.json
+scripts/.env

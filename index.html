@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>HCP 페이먼트-처방 상관관계 대시보드</title>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.0/chart.umd.min.js"></script>
 <style>
   :root{
@@ -69,7 +69,7 @@
 </header>
 
 <main>
-  <div id="status">데이터를 불러오는 중입니다&hellip; (open_payments.csv / part_d_prescriber.csv)</div>
+  <div id="status">데이터를 불러오는 중입니다&hellip; (Supabase: open_payments / part_d_prescriber)</div>
 
   <div id="app" class="hidden">
     <div class="kpi-grid">
@@ -161,6 +161,10 @@
 </footer>
 
 <script>
+const SUPABASE_URL = 'https://mlhcgmmtxgakdwlunqwe.supabase.co';
+const SUPABASE_ANON_KEY = 'sb_publishable_PrLevzY9f9URvStVJTLRDg_yqOpykKK';
+const supabaseClient = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
 const state = {
   npiMap: new Map(),
   filtered: [],
@@ -194,44 +198,44 @@ function getOrCreate(npi){
   return state.npiMap.get(npi);
 }
 
-function loadCsv(path){
-  return new Promise((resolve, reject)=>{
-    Papa.parse(path, {
-      download:true, header:true, skipEmptyLines:true,
-      complete: (res)=>resolve(res.data),
-      error: (err)=>reject(err)
-    });
-  });
+async function loadTable(table){
+  const pageSize = 1000;
+  let from = 0;
+  const rows = [];
+  while(true){
+    const { data, error } = await supabaseClient
+      .from(table)
+      .select('*')
+      .range(from, from + pageSize - 1);
+    if(error) throw error;
+    rows.push(...data);
+    if(data.length < pageSize) break;
+    from += pageSize;
+  }
+  return rows;
 }
 
 async function init(){
   let payments, rx;
-  const isFileProtocol = location.protocol === 'file:';
   try{
     [payments, rx] = await Promise.all([
-      loadCsv('./open_payments.csv'),
-      loadCsv('./part_d_prescriber.csv')
+      loadTable('open_payments'),
+      loadTable('part_d_prescriber')
     ]);
   }catch(e){
-    console.error('CSV 로드 실패:', e);
-    let reason = (e && (e.message || e.type || String(e))) || '알 수 없는 오류';
-    let hint = '';
-    if(isFileProtocol){
-      hint = 'file:// 로 직접 열면 브라우저가 로컬 파일 fetch를 차단합니다. ' +
-             '터미널에서 이 폴더로 이동 후 <code>python3 -m http.server 8000</code> 실행 → ' +
-             '<code>http://localhost:8000</code> 로 접속해서 확인해주세요.';
-    } else {
-      hint = '이 폴더(서버 루트)에 <code>open_payments.csv</code>, <code>part_d_prescriber.csv</code> 파일이 ' +
-             '정확한 이름으로 있는지, 브라우저 개발자도구(F12) Console/Network 탭에 표시되는 오류를 확인해주세요.';
-    }
+    console.error('Supabase 데이터 로드 실패:', e);
+    const reason = (e && (e.message || String(e))) || '알 수 없는 오류';
     document.getElementById('status').innerHTML =
-      `데이터 파일을 불러오지 못했습니다.<br><small style="color:#dc2626;">오류 내용: ${reason}</small><br><br>${hint}`;
+      `Supabase에서 데이터를 불러오지 못했습니다.<br><small style="color:#dc2626;">오류 내용: ${reason}</small><br><br>` +
+      `<code>supabase/schema.sql</code>을 SQL Editor에서 실행해 테이블을 만들었는지, ` +
+      `<code>scripts/migrate-to-supabase.mjs</code>로 데이터를 적재했는지, ` +
+      `그리고 이 페이지의 <code>SUPABASE_URL</code>/<code>SUPABASE_ANON_KEY</code> 값이 맞는지 확인해주세요.`;
     return;
   }
   if(!Array.isArray(payments) || !payments.length || !Array.isArray(rx) || !rx.length){
     document.getElementById('status').innerHTML =
-      `CSV 파일은 불러왔지만 데이터가 비어 있습니다. (payments: ${payments ? payments.length : 0}행, rx: ${rx ? rx.length : 0}행)<br>` +
-      `파일 내용/헤더가 올바른지 확인해주세요.`;
+      `Supabase에서 응답은 받았지만 데이터가 비어 있습니다. (payments: ${payments ? payments.length : 0}행, rx: ${rx ? rx.length : 0}행)<br>` +
+      `<code>scripts/migrate-to-supabase.mjs</code> 마이그레이션이 정상적으로 끝났는지 확인해주세요.`;
     return;
   }
 
@@ -266,22 +270,22 @@ async function init(){
   });
 
   rx.forEach(r=>{
-    const npi = String(r.Prscrbr_NPI || '').trim();
+    const npi = String(r.prscrbr_npi || '').trim();
     if(!npi) return;
     const e = getOrCreate(npi);
     e.hasRx = true;
-    if(!e.name) e.name = `${r.Prscrbr_First_Name||''} ${r.Prscrbr_Last_Org_Name||''}`.trim();
-    if(!e.city) e.city = r.Prscrbr_City || '';
-    if(!e.state) e.state = r.Prscrbr_State_Abrvtn || '';
-    if(!e.specialty) e.specialty = r.Prscrbr_Type || '';
-    const clms = parseFloat(r.Tot_Clms) || 0;
-    const cst = parseFloat(r.Tot_Drug_Cst) || 0;
-    const benes = parseFloat(r.Tot_Benes) || 0;
+    if(!e.name) e.name = `${r.prscrbr_first_name||''} ${r.prscrbr_last_org_name||''}`.trim();
+    if(!e.city) e.city = r.prscrbr_city || '';
+    if(!e.state) e.state = r.prscrbr_state_abrvtn || '';
+    if(!e.specialty) e.specialty = r.prscrbr_type || '';
+    const clms = parseFloat(r.tot_clms) || 0;
+    const cst = parseFloat(r.tot_drug_cst) || 0;
+    const benes = parseFloat(r.tot_benes) || 0;
     e.rxTotalClms += clms;
     e.rxTotalCst += cst;
     e.rxTotalBenes += benes;
-    e.rxRecords.push({brand: r.Brnd_Name, generic: r.Gnrc_Name, clms, cst, benes});
-    const brand = (r.Brnd_Name||'').trim().toUpperCase();
+    e.rxRecords.push({brand: r.brnd_name, generic: r.gnrc_name, clms, cst, benes});
+    const brand = (r.brnd_name||'').trim().toUpperCase();
     if(brand){
       const cur = e.byBrandRx.get(brand) || {clms:0,cst:0};
       cur.clms += clms; cur.cst += cst;

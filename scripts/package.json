@@ -1,0 +1,10 @@
+{
+  "name": "hcp-dashboard-migration-tools",
+  "private": true,
+  "type": "module",
+  "description": "One-off scripts to load open_payments.csv / part_d_prescriber.csv into Supabase. Not used by index.html at runtime.",
+  "dependencies": {
+    "@supabase/supabase-js": "^2.45.0",
+    "papaparse": "^5.4.1"
+  }
+}
